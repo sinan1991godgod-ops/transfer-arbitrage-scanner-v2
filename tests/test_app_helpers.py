@@ -154,6 +154,33 @@ class MarketParsingTests(unittest.TestCase):
         self.assertEqual(shared["USDT"], {"SOL"})
 
 
+    def test_fetch_bitpin_uses_live_base_and_quote_metadata_fields(self):
+        original_get_json = app.get_json
+
+        def fake_get_json(url, params=None):
+            if url.endswith("/markets/"):
+                return [{
+                    "symbol": "BTC_IRT",
+                    "base": "BTC",
+                    "quote": "IRT",
+                    "tradable": True,
+                    "suspended": False,
+                }]
+            return {
+                "bids": [["5000000000", "0.2"]],
+                "asks": [["5010000000", "0.3"]],
+            }
+
+        app.get_json = fake_get_json
+        try:
+            markets = app.fetch_bitpin()
+        finally:
+            app.get_json = original_get_json
+
+        key = ("بیت‌پین", "BTC", "IRT")
+        self.assertIn(key, markets)
+        self.assertEqual(markets[key]["bids"], [(5000000000.0, 0.2)])
+
     def test_fetch_bitpin_follows_all_market_pages(self):
         original_get_json = app.get_json
         calls = []
