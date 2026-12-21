@@ -11,8 +11,10 @@ CHECKS = [
     ("Bitpin markets", "https://api.bitpin.org/api/v1/mkt/markets/?page_size=5"),
     ("Tabdeal markets", "https://api1.tabdeal.org/r/api/v1/exchangeInfo"),
     ("Exir", "https://api.exir.io/v2/orderbooks"),
-    ("Ramzinex pairs", "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange/pairs"),
-    ("Ramzinex currencies", "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange/currencies"),
+    ("Ramzinex public pairs host", "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange/pairs"),
+    ("Ramzinex public currencies host", "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange/currencies"),
+    ("Ramzinex legacy pairs host", "https://ramzinex.com/exchange/api/v1.0/exchange/pairs"),
+    ("Ramzinex legacy currencies host", "https://ramzinex.com/exchange/api/v1.0/exchange/currencies"),
     ("OMPFinex", "https://api.ompfinex.com/v1/orderbook"),
 ]
 
