@@ -101,10 +101,21 @@ def check_bitpin():
 
 def check_tabdeal():
     data = get_json("https://api1.tabdeal.org/r/api/v1/exchangeInfo")
-    info = data.get("data", data) if isinstance(data, dict) else {}
-    symbols = info.get("symbols", []) if isinstance(info, dict) else []
+    info = data.get("data", data) if isinstance(data, dict) else data
+    # Spot exchangeInfo may return the market records as a direct array,
+    # while other API variants wrap them in a {"symbols": [...]} object.
+    if isinstance(info, list):
+        symbols = info
+    elif isinstance(info, dict):
+        symbols = info.get("symbols", [])
+    else:
+        symbols = []
     if not isinstance(symbols, list) or not symbols:
-        raise ValueError("exchangeInfo contains no symbols")
+        raise ValueError(
+            "exchangeInfo contains no symbols; "
+            f"response_type={type(info).__name__}, "
+            f"keys={list(info)[:8] if isinstance(info, dict) else 'n/a'}"
+        )
     errors = []
     for market in symbols[:10]:
         if not isinstance(market, dict):
