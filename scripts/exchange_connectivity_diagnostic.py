@@ -245,3 +245,7 @@ with open("exchange-connectivity-report.json", "w", encoding="utf-8") as handle:
 for item in REPORT["checks"]:
     state = "OK" if item.get("ok") else "FAIL"
     print(f'{state} | {item["exchange"]} | {item.get("http_status", "")} | {item.get("error", "")}')
+
+print("PARSER_DIAGNOSTICS_JSON=" + json.dumps(
+    REPORT.get("parser_diagnostics", {}), ensure_ascii=False
+))
