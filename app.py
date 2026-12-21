@@ -9,7 +9,7 @@ st.set_page_config(page_title="Transfer Arbitrage Scanner", layout="wide")
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 TIMEOUT = 15
-EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "رمزینکس", "او ام پی فینکس", "بیت ۲۴"]
+EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "رمزینکس", "او ام پی فینکس"]
 
 
 def get_json(url, params=None):
@@ -307,40 +307,6 @@ def fetch_ompfinex():
     return output
 
 
-def fetch_bit24():
-    output = {}
-    url = "https://pro.bit24.cash/api/v3/markets"
-    first = get_json(url, params={"per_page": 100, "page": 1})
-    data = first.get("data", {}) if isinstance(first, dict) else {}
-    pages = [data.get("results", [])]
-    last_page = int(data.get("last_page", 1) or 1)
-    for page_no in range(2, last_page + 1):
-        page = get_json(url, params={"per_page": 100, "page": page_no})
-        pages.append((page.get("data", {}) or {}).get("results", []))
-    jobs = []
-    for rows in pages:
-        for market in rows:
-            if not isinstance(market, dict):
-                continue
-            base = str((market.get("base_coin") or {}).get("symbol", "")).upper()
-            quote = str((market.get("quote_coin") or {}).get("symbol", "")).upper()
-            if base and quote in ("IRT", "USDT"):
-                jobs.append((base, quote))
-    def load(item):
-        base, quote = item
-        raw = get_json(f"https://pro.bit24.cash/api/v3/markets/{base}-{quote}/order-books")
-        data = raw.get("data", raw)
-        return base, quote, {"bids": data.get("buy_orders", []), "asks": data.get("sell_orders", [])}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for future in as_completed([pool.submit(load, x) for x in jobs]):
-            try:
-                base, quote, book = future.result()
-                add_market(output, "بیت ۲۴", base + quote, book, base, quote)
-            except Exception:
-                continue
-    return output
-
-
 FETCHERS = {
     "نوبیتکس": fetch_nobitex,
     "والکس": fetch_wallex,
@@ -349,7 +315,6 @@ FETCHERS = {
     "اکسیر": fetch_exir,
     "رمزینکس": fetch_ramzinex,
     "او ام پی فینکس": fetch_ompfinex,
-    "بیت ۲۴": fetch_bit24,
 }
 
 
@@ -519,7 +484,7 @@ def scan_quote(books, quote, capital, buy_fees, sell_fees):
 # ---------------- رابط کاربری ----------------
 
 st.title("اسکنر آربیتراژ انتقالی")
-st.caption("اسکن بازار عمومی هشت صرافی؛ بدون معامله یا انتقال خودکار")
+st.caption("اسکن بازار عمومی هفت صرافی؛ بدون معامله یا انتقال خودکار")
 
 st.warning(
     "سودهای این نسخه قبل از کسر کارمزد برداشت و انتقال هستند. "
