@@ -254,7 +254,7 @@ def fetch_exir():
 
 def _ramzinex_currency_code(value):
     if isinstance(value, dict):
-        for key in ("symbol", "code", "currency", "en", "short_name", "name"):
+        for key in ("symbol", "code", "currency_symbol", "currency", "en", "short_name", "shortName", "name"):
             candidate = value.get(key)
             if isinstance(candidate, str) and candidate.strip():
                 return candidate.strip().upper()
