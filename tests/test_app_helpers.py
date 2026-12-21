@@ -1,0 +1,136 @@
+"""Deterministic unit tests for market parsing and arbitrage calculations.
+
+The Streamlit UI is stubbed so these tests exercise pure helpers without
+starting a server or making any exchange/network requests.
+"""
+import importlib
+import sys
+import types
+import unittest
+from contextlib import nullcontext
+
+
+class FakeStreamlit(types.ModuleType):
+    def __getattr__(self, name):
+        if name == "columns":
+            return lambda count: [nullcontext() for _ in range(count)]
+        if name == "number_input":
+            return lambda *args, **kwargs: kwargs.get("value", 0)
+        if name == "data_editor":
+            return lambda data, *args, **kwargs: data
+        if name == "button":
+            return lambda *args, **kwargs: False
+        if name == "stop":
+            raise RuntimeError("Unexpected Streamlit stop during unit test")
+        return lambda *args, **kwargs: None
+
+
+sys.modules.setdefault("streamlit", FakeStreamlit("streamlit"))
+app = importlib.import_module("app")
+
+
+class MarketParsingTests(unittest.TestCase):
+    def test_normalize_levels_accepts_list_and_dict_levels(self):
+        levels = [
+            ["100", "2"],
+            {"price": "99", "amount": "3"},
+            {"rate": "98", "quantity": "4"},
+            {"price": 0, "amount": 5},
+            ["bad", 1],
+            "invalid",
+        ]
+        self.assertEqual(
+            app.normalize_levels(levels),
+            [(100.0, 2.0), (99.0, 3.0), (98.0, 4.0)],
+        )
+
+    def test_find_book_recurses_and_sorts(self):
+        raw = {
+            "data": {
+                "orders": {
+                    "buy": [["99", "1"], ["101", "2"]],
+                    "sell": [["103", "1"], ["102", "2"]],
+                }
+            }
+        }
+        book = app.find_book(raw)
+        self.assertEqual(book["bids"], [(101.0, 2.0), (99.0, 1.0)])
+        self.assertEqual(book["asks"], [(102.0, 2.0), (103.0, 1.0)])
+        self.assertIn("fetched_at", book)
+
+    def test_split_symbol_and_explicit_currency_fields(self):
+        self.assertEqual(app.split_symbol("btc-usdt"), ("BTC", "USDT"))
+        self.assertEqual(app.split_symbol("ETH_IRT"), ("ETH", "IRT"))
+        self.assertEqual(app.split_symbol("ignored", "btc", "irr"), ("BTC", "IRR"))
+        self.assertEqual(app.split_symbol("UNKNOWN"), (None, None))
+
+    def test_normalize_quote(self):
+        for quote in ("IRT", "TMN", "RLS", "IRR"):
+            self.assertEqual(app.normalize_quote(quote), "IRT")
+        self.assertEqual(app.normalize_quote("usdt"), "USDT")
+        self.assertIsNone(app.normalize_quote("USD"))
+
+    def test_add_market_converts_rial_to_toman_only_when_requested(self):
+        raw = {"bids": [["10000", "2"]], "asks": [["11000", "3"]]}
+        converted = {}
+        app.add_market(converted, "X", "BTCIRR", raw, rial_scale=True)
+        self.assertEqual(converted[("X", "BTC", "IRT")]["bids"], [(1000.0, 2.0)])
+        unchanged = {}
+        app.add_market(unchanged, "Y", "BTCIRT", raw, rial_scale=False)
+        self.assertEqual(unchanged[("Y", "BTC", "IRT")]["asks"], [(11000.0, 3.0)])
+
+    def test_market_coverage_requires_two_distinct_exchanges(self):
+        books = {
+            ("A", "BTC", "IRT"): {},
+            ("B", "BTC", "IRT"): {},
+            ("A", "ETH", "IRT"): {},
+            ("A", "SOL", "USDT"): {},
+            ("C", "SOL", "USDT"): {},
+        }
+        by_exchange, assets_by_quote, shared = app.market_coverage(books)
+        self.assertEqual(len(by_exchange["A"]), 3)
+        self.assertEqual(assets_by_quote["IRT"], {"BTC", "ETH"})
+        self.assertEqual(shared["IRT"], {"BTC"})
+        self.assertEqual(shared["USDT"], {"SOL"})
+
+
+class ArbitrageCalculationTests(unittest.TestCase):
+    def test_buy_with_budget_handles_partial_depth(self):
+        bought = app.buy_with_budget([(10, 5), (11, 10)], 80)
+        self.assertIsNotNone(bought)
+        quantity, spent = bought
+        self.assertAlmostEqual(quantity, 80 / 11)
+        self.assertAlmostEqual(spent, 80)
+        self.assertIsNone(app.buy_with_budget([(10, 2)], 30))
+
+    def test_sell_full_requires_complete_depth(self):
+        self.assertAlmostEqual(app.sell_full([(12, 2), (11, 3)], 4), 46)
+        self.assertIsNone(app.sell_full([(12, 2)], 3))
+
+    def test_calculate_route_applies_both_trading_fees(self):
+        origin = {"asks": [(100, 10)]}
+        destination = {"bids": [(103, 10)]}
+        result = app.calculate_route(origin, destination, 100, 0.1, 0.1)
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result["spent"], 100)
+        self.assertAlmostEqual(result["asset"], 0.999)
+        self.assertAlmostEqual(result["net_sell"], 102.897)
+        self.assertAlmostEqual(result["profit"], 2.897)
+
+    def test_scan_quote_uses_shared_books_and_sorts_positive_routes(self):
+        books = {
+            ("نوبیتکس", "BTC", "IRT"): {"asks": [(100, 5)], "bids": [(99, 5)]},
+            ("والکس", "BTC", "IRT"): {"asks": [(105, 5)], "bids": [(103, 5)]},
+            ("بیت‌پین", "ETH", "IRT"): {"asks": [(100, 5)], "bids": [(99, 5)]},
+        }
+        fees = {name: 0.1 for name in app.EXCHANGES}
+        rows = app.scan_quote(books, "IRT", 100, fees, fees)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ارز"], "BTC")
+        self.assertEqual(rows[0]["مبدأ خرید"], "نوبیتکس")
+        self.assertEqual(rows[0]["مقصد فروش"], "والکس")
+        self.assertGreater(rows[0]["سود برآوردی قبل از انتقال"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
