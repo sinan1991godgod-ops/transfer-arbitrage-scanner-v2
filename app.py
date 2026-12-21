@@ -252,58 +252,82 @@ def fetch_exir():
 
 
 
+def _ramzinex_currency_code(value):
+    if isinstance(value, dict):
+        for key in ("symbol", "code", "currency", "en", "short_name", "name"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip().upper()
+    if isinstance(value, str):
+        return value.strip().upper()
+    return ""
+
+
 def fetch_ramzinex():
     output = {}
-    payload = get_json("https://api.ramzinex.ir/exchange/api/v1.0/exchange/pairs")
+    base_url = "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange"
+    payload = get_json(f"{base_url}/pairs")
     pairs = payload.get("data", []) if isinstance(payload, dict) else []
+    currencies_payload = get_json(f"{base_url}/currencies")
+    currencies = currencies_payload.get("data", []) if isinstance(currencies_payload, dict) else []
+    currency_codes = {}
+    if isinstance(currencies, list):
+        for currency in currencies:
+            if isinstance(currency, dict):
+                cid = currency.get("currency_id", currency.get("id"))
+                code = _ramzinex_currency_code(currency)
+                if cid is not None and code:
+                    currency_codes[str(cid)] = code
+
     jobs = []
-    for pair in pairs:
+    for pair in pairs if isinstance(pairs, list) else []:
         if not isinstance(pair, dict) or pair.get("is_delist"):
             continue
-        base = str((pair.get("base_currency_symbol") or {}).get("en", "")).split()[0].upper()
-        qraw = str((pair.get("quote_currency_symbol") or {}).get("en", "")).upper()
-        quote = "IRT" if qraw in ("IRR", "RIAL", "IRT") else qraw
-        if base and quote in ("IRT", "USDT") and pair.get("pair_id"):
-            jobs.append((base, quote, pair["pair_id"]))
+        base_raw = pair.get("base_currency_symbol")
+        quote_raw = pair.get("quote_currency_symbol")
+        base = _ramzinex_currency_code(base_raw)
+        quote_code = _ramzinex_currency_code(quote_raw)
+        if not base:
+            base = currency_codes.get(str(pair.get("base_currency_id")), "")
+        if not quote_code:
+            quote_code = currency_codes.get(str(pair.get("quote_currency_id")), "")
+        # Some API responses expose a human-readable pair slug instead of symbols.
+        if not base and isinstance(pair.get("url_name"), str):
+            base = pair["url_name"].split("-")[0].upper()
+        quote_upper = quote_code.upper()
+        quote = "USDT" if quote_upper == "USDT" else (
+            "IRT" if quote_upper in ("IRR", "IRT", "TMN", "TOMAN", "RIAL") else ""
+        )
+        pair_id = pair.get("pair_id")
+        if base and quote and pair_id:
+            jobs.append((base, quote, pair_id, quote_upper == "IRR" or quote_upper == "RIAL"))
+
     def load(item):
-        base, quote, pair_id = item
-        raw = get_json(f"https://publicapi.ramzinex.ir/exchange/api/v1.0/exchange/orderbooks/{pair_id}/buys_sells")
-        data = raw.get("data", {})
-        return base, quote, {"bids": data.get("buys", []), "asks": data.get("sells", [])}
+        base, quote, pair_id, rial_scale = item
+        raw = get_json(f"{base_url}/orderbooks/{pair_id}/buys_sells")
+        data = raw.get("data", {}) if isinstance(raw, dict) else {}
+        return base, quote, rial_scale, {"bids": data.get("buys", []), "asks": data.get("sells", [])}
+
     with ThreadPoolExecutor(max_workers=4) as pool:
         for future in as_completed([pool.submit(load, x) for x in jobs]):
             try:
-                base, quote, book = future.result()
-                add_market(output, "رمزینکس", base + quote, book, base, quote, rial_scale=True)
+                base, quote, rial_scale, book = future.result()
+                add_market(output, "رمزینکس", base + quote, book, base, quote, rial_scale=rial_scale)
             except Exception:
                 continue
     return output
 
 
 def fetch_ompfinex():
+    # The public endpoint currently documented in community integrations exposes
+    # BTC/IRR. Keep this adapter deliberately narrow rather than guessing market IDs.
     output = {}
-    payload = get_json("https://api.ompfinex.com/v2/market")
-    markets = payload.get("data", []) if isinstance(payload, dict) else []
-    jobs = []
-    for market in markets:
-        if not isinstance(market, dict) or market.get("status") != "LISTED":
-            continue
-        base = str(market.get("baseCurrencyId", "")).upper()
-        qraw = str(market.get("quoteCurrencyId", "")).upper()
-        quote = "IRT" if qraw in ("IRR", "IRT", "RIAL") else qraw
-        if base and quote in ("IRT", "USDT") and market.get("id"):
-            jobs.append((base, quote, market["id"]))
-    def load(item):
-        base, quote, market_id = item
-        raw = get_json(f"https://api.ompfinex.com/v1/market/{market_id}/depth")
-        return base, quote, raw.get("data", raw)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for future in as_completed([pool.submit(load, x) for x in jobs]):
-            try:
-                base, quote, book = future.result()
-                add_market(output, "او ام پی فینکس", base + quote, book, base, quote, rial_scale=True)
-            except Exception:
-                continue
+    payload = get_json("https://api.ompfinex.com/v1/orderbook")
+    data = payload.get("data", {}) if isinstance(payload, dict) else {}
+    if isinstance(data, dict):
+        book = data.get("BTCIRR")
+        if book:
+            add_market(output, "او ام پی فینکس", "BTCIRR", book, "BTC", "IRR", rial_scale=True)
     return output
 
 
