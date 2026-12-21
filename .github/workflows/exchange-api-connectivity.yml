@@ -3,7 +3,7 @@ name: Exchange API connectivity diagnostics
 on:
   push:
     branches:
-      - feature/expand-iran-exchanges-markets
+      - diagnostics/test-exchange-connectivity-from-actions
     paths:
       - ".github/workflows/exchange-api-connectivity.yml"
       - "scripts/exchange_connectivity_diagnostic.py"
