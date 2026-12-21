@@ -44,6 +44,35 @@ class MarketParsingTests(unittest.TestCase):
             [(100.0, 2.0), (99.0, 3.0), (98.0, 4.0)],
         )
 
+    def test_find_book_rejects_crossed_orderbook(self):
+        raw = {
+            "bids": [["102", "1"]],
+            "asks": [["101", "1"]],
+        }
+        self.assertIsNone(app.find_book(raw))
+
+    def test_find_book_preserves_exchange_timestamp(self):
+        raw = {
+            "timestamp": "2026-12-22T12:00:00Z",
+            "bids": [["99", "1"]],
+            "asks": [["100", "1"]],
+        }
+        book = app.find_book(raw)
+        self.assertIsNotNone(book["source_timestamp"])
+        self.assertGreater(book["source_timestamp"], 1_700_000_000)
+
+    def test_snapshots_reject_stale_and_far_apart_books(self):
+        now = __import__("time").time()
+        a = {"bids": [(99, 1)], "asks": [(100, 1)], "received_at": now - 30}
+        b = {"bids": [(100, 1)], "asks": [(101, 1)], "received_at": now}
+        self.assertFalse(app.snapshots_are_comparable(a, b))
+
+    def test_snapshots_reject_suspicious_quote_unit_difference(self):
+        now = __import__("time").time()
+        a = {"bids": [(50_000_000, 1)], "asks": [(50_100_000, 1)], "received_at": now}
+        b = {"bids": [(500_000_000, 1)], "asks": [(501_000_000, 1)], "received_at": now}
+        self.assertFalse(app.snapshots_are_comparable(a, b))
+
     def test_find_book_recurses_and_sorts(self):
         raw = {
             "data": {
@@ -307,6 +336,31 @@ class ArbitrageCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(result["asset"], 0.999)
         self.assertAlmostEqual(result["net_sell"], 102.794103)
         self.assertAlmostEqual(result["profit"], 2.794103)
+
+    def test_scan_quote_suppresses_both_directions_if_both_look_profitable(self):
+        now = __import__("time").time()
+        books = {
+            ("نوبیتکس", "BTC", "IRT"): {
+                "asks": [(100, 5)], "bids": [(99, 5)], "received_at": now
+            },
+            ("والکس", "BTC", "IRT"): {
+                "asks": [(101, 5)], "bids": [(100, 5)], "received_at": now
+            },
+        }
+        original = app.calculate_route
+        app.calculate_route = lambda *args, **kwargs: {
+            "spent": 100, "asset": 1, "net_sell": 101,
+            "profit": 1, "profit_pct": 1
+        }
+        try:
+            rows = app.scan_quote(
+                books, "IRT", 100,
+                {name: 0 for name in app.EXCHANGES},
+                {name: 0 for name in app.EXCHANGES},
+            )
+        finally:
+            app.calculate_route = original
+        self.assertEqual(rows, [])
 
     def test_scan_quote_uses_shared_books_and_sorts_positive_routes(self):
         books = {
