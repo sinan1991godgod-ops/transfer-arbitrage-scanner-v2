@@ -205,7 +205,14 @@ def fetch_tabdeal():
     if isinstance(info, dict):
         info = info.get("data", info)
 
-    symbols = info.get("symbols", []) if isinstance(info, dict) else []
+    # Tabdeal spot exchangeInfo has been documented/observed as either
+    # {"symbols": [...]} or a direct list of market records.
+    if isinstance(info, list):
+        symbols = info
+    elif isinstance(info, dict):
+        symbols = info.get("symbols", [])
+    else:
+        symbols = []
     if not isinstance(symbols, list):
         return output
 
