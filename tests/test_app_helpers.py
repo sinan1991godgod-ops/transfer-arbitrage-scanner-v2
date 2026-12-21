@@ -44,6 +44,16 @@ class MarketParsingTests(unittest.TestCase):
             [(100.0, 2.0), (99.0, 3.0), (98.0, 4.0)],
         )
 
+    def test_find_book_accepts_wallex_bid_ask_quantity_shape(self):
+        raw = {
+            "bid": [{"price": "60561", "quantity": 396.16, "sum": "23992013"}],
+            "ask": [{"price": "61224", "quantity": 208.70, "sum": "12777470"}],
+        }
+        book = app.find_book(raw)
+        self.assertIsNotNone(book)
+        self.assertEqual(book["bids"], [(60561.0, 396.16)])
+        self.assertEqual(book["asks"], [(61224.0, 208.70)])
+
     def test_find_book_rejects_crossed_orderbook(self):
         raw = {
             "bids": [["102", "1"]],
