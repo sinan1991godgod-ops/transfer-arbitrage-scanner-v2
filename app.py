@@ -9,7 +9,7 @@ st.set_page_config(page_title="Transfer Arbitrage Scanner", layout="wide")
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 TIMEOUT = 15
-EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "رمزینکس", "او ام پی فینکس"]
+EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "او ام پی فینکس"]
 
 
 def get_json(url, params=None):
@@ -456,7 +456,7 @@ def scan_quote(books, quote, capital, buy_fees, sell_fees):
 # ---------------- رابط کاربری ----------------
 
 st.title("اسکنر آربیتراژ انتقالی")
-st.caption("اسکن بازار عمومی هفت صرافی؛ بدون معامله یا انتقال خودکار")
+st.caption("اسکن بازار عمومی شش صرافی؛ بدون معامله یا انتقال خودکار")
 
 st.warning(
     "سودهای این نسخه قبل از کسر کارمزد برداشت و انتقال هستند. "
