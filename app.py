@@ -321,8 +321,10 @@ def fetch_bitpin():
             continue
 
         symbol = m.get("symbol") or m.get("code") or m.get("market")
-        base = m.get("base_currency", m.get("baseAsset"))
-        quote = m.get("quote_currency", m.get("quoteAsset"))
+        # Bitpin's live market catalogue uses short keys base and quote.
+        # Keep older aliases for compatibility with alternate API responses.
+        base = (m.get("base_currency") or m.get("baseAsset") or m.get("base"))
+        quote = (m.get("quote_currency") or m.get("quoteAsset") or m.get("quote"))
 
         if symbol:
             base, quote = split_symbol(symbol, base, quote)
