@@ -126,6 +126,118 @@ if isinstance(symbols, list):
                 {param: symbol, "limit": 20},
             )
 
+
+# Inspect real payload shapes and count books using the scanner's current
+# list-based bid/ask assumptions. This is diagnostic only.
+def sample_book_shape(book):
+    if not isinstance(book, dict):
+        return {"type": type(book).__name__}
+    result = {"keys": list(book.keys())[:15]}
+    for side in ("bids", "asks"):
+        levels = book.get(side)
+        result[side + "_type"] = type(levels).__name__
+        if isinstance(levels, list) and levels:
+            result[side + "_first_level"] = repr(levels[0])[:180]
+        elif isinstance(levels, dict) and levels:
+            first = next(iter(levels.items()))
+            result[side + "_first_level"] = repr(first)[:180]
+    return result
+
+
+def current_list_book_ok(book):
+    if not isinstance(book, dict):
+        return False
+    bids, asks = book.get("bids"), book.get("asks")
+    if not isinstance(bids, list) or not isinstance(asks, list):
+        return False
+    def first_price(levels, reverse):
+        parsed = []
+        for x in levels:
+            try:
+                if isinstance(x, (list, tuple)) and len(x) >= 2:
+                    p, q = float(x[0]), float(x[1])
+                elif isinstance(x, dict):
+                    p = float(x.get("price", x.get("rate", 0)))
+                    q = float(x.get("amount", x.get("quantity", x.get("volume", 0))))
+                else:
+                    continue
+                if p > 0 and q > 0:
+                    parsed.append(p)
+            except Exception:
+                pass
+        if not parsed:
+            return None
+        return max(parsed) if reverse else min(parsed)
+    bid, ask = first_price(bids, True), first_price(asks, False)
+    return bid is not None and ask is not None and bid < ask
+
+
+def get_map(payload, keys=()):
+    if not isinstance(payload, dict):
+        return {}
+    for key in keys:
+        if isinstance(payload.get(key), dict):
+            return payload[key]
+    return payload
+
+
+def map_diagnostic(name, market_map):
+    usable = []
+    failed_samples = []
+    for symbol, book in market_map.items():
+        if symbol in ("status", "success", "message"):
+            continue
+        if current_list_book_ok(book):
+            usable.append(symbol)
+        elif len(failed_samples) < 3:
+            failed_samples.append({"symbol": symbol, "shape": sample_book_shape(book)})
+    REPORT.setdefault("parser_diagnostics", {})[name] = {
+        "markets_seen": len(market_map),
+        "list_based_books_usable": len(usable),
+        "usable_symbols_sample": usable[:10],
+        "unusable_samples": failed_samples,
+    }
+
+
+map_diagnostic("Nobitex", get_map(nobitex))
+map_diagnostic("Wallex", get_map(wallex, ("result", "data")))
+map_diagnostic("Exir", get_map(exir))
+map_diagnostic("OMPFinex", get_map(omp, ("data",)))
+
+# Bitpin publishes base/quote fields in its market catalogue; report both
+# the actual fields and the older field names expected by the app.
+if isinstance(bitpin, list):
+    rows = bitpin
+elif isinstance(bitpin, dict):
+    rows = bitpin.get("results", bitpin.get("data", []))
+else:
+    rows = []
+if isinstance(rows, list):
+    REPORT.setdefault("parser_diagnostics", {})["Bitpin market metadata"] = {
+        "rows": len(rows),
+        "first_market": rows[0] if rows else None,
+        "rows_with_base_quote": sum(
+            isinstance(x, dict) and bool(x.get("base")) and bool(x.get("quote"))
+            for x in rows
+        ),
+        "rows_with_base_currency_quote_currency": sum(
+            isinstance(x, dict) and bool(x.get("base_currency")) and bool(x.get("quote_currency"))
+            for x in rows
+        ),
+    }
+
+if isinstance(info, list):
+    symbols = info
+elif isinstance(info, dict):
+    symbols = info.get("symbols", [])
+else:
+    symbols = []
+if isinstance(symbols, list):
+    REPORT.setdefault("parser_diagnostics", {})["Tabdeal market metadata"] = {
+        "rows": len(symbols),
+        "first_market": symbols[0] if symbols else None,
+    }
+
 with open("exchange-connectivity-report.json", "w", encoding="utf-8") as handle:
     json.dump(REPORT, handle, ensure_ascii=False, indent=2)
 
