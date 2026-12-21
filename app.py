@@ -1,5 +1,6 @@
 
 import time
+from datetime import datetime, timezone
 import requests
 import pandas as pd
 import streamlit as st
@@ -43,6 +44,41 @@ def normalize_levels(levels):
     return result
 
 
+def parse_book_timestamp(value):
+    """Parse common exchange timestamp formats into Unix seconds."""
+    if value is None:
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            number = float(value)
+            return number / 1000 if number > 10_000_000_000 else number
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+            return number / 1000 if number > 10_000_000_000 else number
+        except ValueError:
+            pass
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def extract_book_timestamp(data):
+    if not isinstance(data, dict):
+        return None
+    for key in ("lastUpdate", "timestamp", "updatedAt", "updated_at", "time", "ts"):
+        if key in data:
+            parsed = parse_book_timestamp(data.get(key))
+            if parsed is not None:
+                return parsed
+    return None
+
+
 def find_book(data, depth=0):
     if depth > 6 or not isinstance(data, dict):
         return None
@@ -57,14 +93,18 @@ def find_book(data, depth=0):
     )
 
     if bids is not None and asks is not None:
-        b = normalize_levels(bids)
-        a = normalize_levels(asks)
+        b = sorted(normalize_levels(bids), reverse=True)
+        a = sorted(normalize_levels(asks))
 
-        if b and a:
+        # A normal order book must not be crossed or locked. A crossed book
+        # can create impossible two-way arbitrage signals when fields/units
+        # are parsed incorrectly.
+        if b and a and b[0][0] < a[0][0]:
             return {
-                "bids": sorted(b, reverse=True),
-                "asks": sorted(a),
-                "fetched_at": time.time()
+                "bids": b,
+                "asks": a,
+                "fetched_at": time.time(),
+                "source_timestamp": extract_book_timestamp(data),
             }
 
     for key in ("data", "result", "orders", "orderbook"):
@@ -115,6 +155,9 @@ def add_market(output, exchange, symbol, raw, base=None, quote=None,
     book = find_book(raw)
     if not book:
         return
+    # Local receipt time is retained even when the exchange does not expose
+    # a source timestamp. It lets us reject widely separated snapshots.
+    book["received_at"] = time.time()
 
     base, quote = split_symbol(symbol, base, quote)
     base = normalize_asset(base)
@@ -304,27 +347,38 @@ FETCHERS = {
 
 def fetch_all():
     books = {}
-    statuses = []
+    status_by_name = {}
 
-    for name, func in FETCHERS.items():
+    def run_exchange(item):
+        name, func = item
         try:
             result = func()
-            books.update(result)
             samples = sorted({f"{asset}/{quote}" for _, asset, quote in result})[:8]
-            statuses.append({
+            status = {
                 "صرافی": name,
                 "بازار معتبر": len(result),
                 "نمونه نمادها": "، ".join(samples) if samples else "—",
                 "وضعیت": "موفق" if result else "بدون دفتر سفارش معتبر"
-            })
+            }
+            return name, result, status
         except Exception as e:
-            statuses.append({
+            return name, {}, {
                 "صرافی": name,
                 "بازار معتبر": 0,
                 "نمونه نمادها": "—",
                 "وضعیت": f"خطا ({type(e).__name__}): " + str(e)[:100]
-            })
+            }
 
+    # Fetch exchanges concurrently so cross-exchange snapshots are closer
+    # in time; each market still carries its own local receipt/source times.
+    with ThreadPoolExecutor(max_workers=len(FETCHERS)) as pool:
+        futures = [pool.submit(run_exchange, item) for item in FETCHERS.items()]
+        for future in as_completed(futures):
+            name, result, status = future.result()
+            books.update(result)
+            status_by_name[name] = status
+
+    statuses = [status_by_name[name] for name in FETCHERS]
     return books, statuses
 
 
@@ -410,67 +464,112 @@ def calculate_route(origin_book, destination_book, capital,
     }
 
 
+MAX_BOOK_AGE_SECONDS = 20
+MAX_SNAPSHOT_SKEW_SECONDS = 8
+MAX_CROSS_EXCHANGE_MID_DEVIATION_PCT = 15
+
+
+def book_is_usable(book, now=None):
+    now = time.time() if now is None else now
+    bids, asks = book.get("bids", []), book.get("asks", [])
+    if not bids or not asks:
+        return False
+    if bids[0][0] <= 0 or asks[0][0] <= 0 or bids[0][0] >= asks[0][0]:
+        return False
+    received = book.get("received_at", now)
+    if now - received > MAX_BOOK_AGE_SECONDS or received - now > 2:
+        return False
+    source_ts = book.get("source_timestamp")
+    if source_ts is not None and (now - source_ts > MAX_BOOK_AGE_SECONDS or source_ts - now > 5):
+        return False
+    return True
+
+
+def snapshots_are_comparable(book_a, book_b):
+    now = time.time()
+    if not book_is_usable(book_a, now) or not book_is_usable(book_b, now):
+        return False
+    received_a = book_a.get("received_at", now)
+    received_b = book_b.get("received_at", now)
+    if abs(received_a - received_b) > MAX_SNAPSHOT_SKEW_SECONDS:
+        return False
+    source_a = book_a.get("source_timestamp")
+    source_b = book_b.get("source_timestamp")
+    if source_a is not None and source_b is not None:
+        if abs(source_a - source_b) > MAX_SNAPSHOT_SKEW_SECONDS:
+            return False
+    mid_a = (book_a["bids"][0][0] + book_a["asks"][0][0]) / 2
+    mid_b = (book_b["bids"][0][0] + book_b["asks"][0][0]) / 2
+    if min(mid_a, mid_b) <= 0:
+        return False
+    deviation_pct = (max(mid_a, mid_b) / min(mid_a, mid_b) - 1) * 100
+    # A large discrepancy is more likely a quote-unit/parser/data issue than
+    # an executable arbitrage. Fail closed instead of displaying it as profit.
+    return deviation_pct <= MAX_CROSS_EXCHANGE_MID_DEVIATION_PCT
+
+
 def scan_quote(books, quote, capital, buy_fees, sell_fees):
     results = []
-
     if capital <= 0:
         return results
 
-    assets = sorted({
-        asset for _, asset, q in books if q == quote
-    })
+    assets = sorted({asset for _, asset, q in books if q == quote})
 
+    def build_row(asset, origin, destination, result, snapshot_age):
+        profit = result["profit"]
+        return {
+            "ارز": asset,
+            "واحد سرمایه": quote,
+            "مبدأ خرید": origin,
+            "مقصد فروش": destination,
+            "شبکه انتقال": "نیاز به بررسی",
+            "کارمزد برداشت": "نامشخص",
+            "وضعیت انتقال": "نیاز به بررسی",
+            "سرمایه مصرفی": round(result["spent"], 6),
+            "مقدار خرید پس از کارمزد": round(result["asset"], 8),
+            "مبلغ فروش پس از کارمزد": round(result["net_sell"], 6),
+            "سود برآوردی قبل از انتقال": round(profit, 6),
+            "درصد سود قبل از انتقال": round(result["profit_pct"], 4),
+            "اختلاف زمانی دریافت داده (ثانیه)": round(snapshot_age, 3),
+            "وضعیت فرصت": "سربه‌سر" if abs(profit) < 0.000001 else "سود مثبت",
+            "حداقل سرمایه واقعی": "نامشخص",
+            "توضیح": "کارمزد انتقال و حداقل سفارش تأیید نشده"
+        }
+
+    # Evaluate both directions as one pair. If both appear profitable at
+    # once, suppress both: this indicates crossed books, bad units or stale
+    # /inconsistent data rather than a trustworthy arbitrage signal.
     for asset in assets:
-        for origin in EXCHANGES:
-            source_key = (origin, asset, quote)
-            if source_key not in books:
-                continue
-
-            for destination in EXCHANGES:
-                if destination == origin:
+        venues = [name for name in EXCHANGES if (name, asset, quote) in books]
+        for i, exchange_a in enumerate(venues):
+            for exchange_b in venues[i + 1:]:
+                book_a = books[(exchange_a, asset, quote)]
+                book_b = books[(exchange_b, asset, quote)]
+                if not snapshots_are_comparable(book_a, book_b):
                     continue
 
-                target_key = (destination, asset, quote)
-                if target_key not in books:
-                    continue
-
-                source = books[source_key]
-                target = books[target_key]
-
-                buy_fee = buy_fees.get(origin, 0)
-                sell_fee = sell_fees.get(destination, 0)
-
-                result = calculate_route(
-                    source, target, capital, buy_fee, sell_fee
+                route_ab = calculate_route(
+                    book_a, book_b, capital,
+                    buy_fees.get(exchange_a, 0), sell_fees.get(exchange_b, 0)
+                )
+                route_ba = calculate_route(
+                    book_b, book_a, capital,
+                    buy_fees.get(exchange_b, 0), sell_fees.get(exchange_a, 0)
                 )
 
-                if not result:
+                positive_ab = route_ab is not None and route_ab["profit"] >= 0
+                positive_ba = route_ba is not None and route_ba["profit"] >= 0
+                if positive_ab and positive_ba:
                     continue
 
-                # فقط فرصت‌های با سود برآوردی صفر یا مثبت
-                if result["profit"] < 0:
-                    continue
-
-                profit = result["profit"]
-                status = "سربه‌سر" if abs(profit) < 0.000001 else "سود مثبت"
-
-                results.append({
-                    "ارز": asset,
-                    "واحد سرمایه": quote,
-                    "مبدأ خرید": origin,
-                    "مقصد فروش": destination,
-                    "شبکه انتقال": "نیاز به بررسی",
-                    "کارمزد برداشت": "نامشخص",
-                    "وضعیت انتقال": "نیاز به بررسی",
-                    "سرمایه مصرفی": round(result["spent"], 6),
-                    "مقدار خرید پس از کارمزد": round(result["asset"], 8),
-                    "مبلغ فروش پس از کارمزد": round(result["net_sell"], 6),
-                    "سود برآوردی قبل از انتقال": round(profit, 6),
-                    "درصد سود قبل از انتقال": round(result["profit_pct"], 4),
-                    "وضعیت فرصت": status,
-                    "حداقل سرمایه واقعی": "نامشخص",
-                    "توضیح": "کارمزد انتقال و حداقل سفارش تأیید نشده"
-                })
+                age_skew = abs(
+                    book_a.get("received_at", time.time()) -
+                    book_b.get("received_at", time.time())
+                )
+                if positive_ab:
+                    results.append(build_row(asset, exchange_a, exchange_b, route_ab, age_skew))
+                if positive_ba:
+                    results.append(build_row(asset, exchange_b, exchange_a, route_ba, age_skew))
 
     return sorted(
         results,
