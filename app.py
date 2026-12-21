@@ -149,17 +149,19 @@ def fetch_wallex():
 
 def fetch_bitpin():
     output = {}
-    markets = get_json("https://api.bitpin.org/api/v1/mkt/markets/")
-
-    if isinstance(markets, dict):
-        markets = markets.get("results", markets.get("data", []))
+    markets = get_json(
+        "https://api.bitpin.org/api/v1/mkt/markets/",
+        params={"page_size": 100}
+    )
 
     if isinstance(markets, dict):
         rows = list(markets.get("results", []))
         next_url = markets.get("next")
+        if not rows and isinstance(markets.get("data"), list):
+            rows = list(markets["data"])
         while next_url:
             page = get_json(next_url)
-            rows.extend(page.get("results", []))
+            rows.extend(page.get("results", page.get("data", [])))
             next_url = page.get("next")
         markets = rows
     if not isinstance(markets, list):
