@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 st.set_page_config(page_title="Transfer Arbitrage Scanner", layout="wide")
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; TransferArbitrageScanner/1.1)"}
+APP_BUILD_ID = "nobitex-diagnostics-2026-12-22"
+NOBITEX_ORDERBOOK_URL = "https://apiv2.nobitex.ir/v3/orderbook/all"
 TIMEOUT = 20
 EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "او ام پی فینکس"]
 
@@ -31,7 +33,10 @@ FETCH_DIAGNOSTICS = {}
 
 def describe_request_error(exc, url=None):
     host = urlparse(url).hostname if url else None
-    detail = str(exc).split(" (Caused by")[0]
+    detail = str(exc)
+    root = getattr(exc, "reason", None) or getattr(exc, "__cause__", None)
+    if root and str(root) not in detail:
+        detail += f" | علت اصلی: {type(root).__name__}: {root}"
     if isinstance(exc, requests.exceptions.Timeout):
         kind = "Timeout"
     elif isinstance(exc, requests.exceptions.ConnectionError):
@@ -46,7 +51,7 @@ def describe_request_error(exc, url=None):
         kind = "HTTP"
     else:
         kind = type(exc).__name__
-    return f"{kind}{' @ ' + host if host else ''}: {detail[:180]}"
+    return f"{kind}{' @ ' + host if host else ''}: {detail[:320]}"
 
 
 BITPIN_API_HOSTS = ("api.bitpin.org", "api.bitpin.ir", "api.bitpin.market")
@@ -255,7 +260,7 @@ def add_market(output, exchange, symbol, raw, base=None, quote=None,
 
 def fetch_nobitex():
     output = {}
-    data = get_json("https://apiv2.nobitex.ir/v3/orderbook/all")
+    data = get_json(NOBITEX_ORDERBOOK_URL)
 
     if isinstance(data, dict):
         container = (data.get("orders") or data.get("result") or
@@ -694,7 +699,7 @@ def scan_quote(books, quote, capital, buy_fees, sell_fees):
 # ---------------- رابط کاربری ----------------
 
 st.title("اسکنر آربیتراژ انتقالی")
-st.caption("اسکن بازار عمومی شش صرافی؛ بدون معامله یا انتقال خودکار")
+st.caption(f"اسکن بازار عمومی شش صرافی؛ بدون معامله یا انتقال خودکار | نسخه: {APP_BUILD_ID} | نوبیتکس: {NOBITEX_ORDERBOOK_URL}")
 
 st.warning(
     "سودهای این نسخه قبل از کسر کارمزد برداشت و انتقال هستند. "
