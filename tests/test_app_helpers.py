@@ -95,6 +95,16 @@ class MarketParsingTests(unittest.TestCase):
         self.assertEqual(app.split_symbol("ignored", "btc", "irr"), ("BTC", "IRR"))
         self.assertEqual(app.split_symbol("UNKNOWN"), (None, None))
 
+    def test_split_symbol_accepts_nested_currency_metadata(self):
+        self.assertEqual(
+            app.split_symbol(
+                "BTC_IRT",
+                {"code": "BTC", "name": "Bitcoin"},
+                {"code": "IRT", "name": "Toman"},
+            ),
+            ("BTC", "IRT"),
+        )
+
     def test_normalize_quote(self):
         for quote in ("IRT", "TMN", "RLS", "IRR"):
             self.assertEqual(app.normalize_quote(quote), "IRT")
@@ -336,6 +346,23 @@ class ArbitrageCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(result["asset"], 0.999)
         self.assertAlmostEqual(result["net_sell"], 102.794103)
         self.assertAlmostEqual(result["profit"], 2.794103)
+
+    def test_scan_quote_suppresses_unverified_exir_omp_pair(self):
+        now = __import__("time").time()
+        books = {
+            ("اکسیر", "BTC", "IRT"): {
+                "asks": [(100, 5)], "bids": [(99, 5)], "received_at": now
+            },
+            ("او ام پی فینکس", "BTC", "IRT"): {
+                "asks": [(101, 5)], "bids": [(100, 5)], "received_at": now
+            },
+        }
+        rows = app.scan_quote(
+            books, "IRT", 100,
+            {name: 0 for name in app.EXCHANGES},
+            {name: 0 for name in app.EXCHANGES},
+        )
+        self.assertEqual(rows, [])
 
     def test_scan_quote_suppresses_both_directions_if_both_look_profitable(self):
         now = __import__("time").time()
