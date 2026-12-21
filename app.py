@@ -4,19 +4,70 @@ from datetime import datetime, timezone
 import requests
 import pandas as pd
 import streamlit as st
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 st.set_page_config(page_title="Transfer Arbitrage Scanner", layout="wide")
 
-HEADERS = {"User-Agent": "Mozilla/5.0"}
-TIMEOUT = 15
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; TransferArbitrageScanner/1.1)"}
+TIMEOUT = 20
 EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "او ام پی فینکس"]
+
+# Retry transient HTTP failures, but do not hide DNS/connection errors.
+_RETRY = Retry(
+    total=2, connect=2, read=1, status=2, backoff_factor=0.4,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=frozenset(["GET"]),
+    raise_on_status=False,
+)
+_HTTP = requests.Session()
+_HTTP.mount("https://", HTTPAdapter(max_retries=_RETRY))
+_HTTP.mount("http://", HTTPAdapter(max_retries=_RETRY))
+FETCH_DIAGNOSTICS = {}
+
+
+def describe_request_error(exc, url=None):
+    host = urlparse(url).hostname if url else None
+    detail = str(exc).split(" (Caused by")[0]
+    if isinstance(exc, requests.exceptions.Timeout):
+        kind = "Timeout"
+    elif isinstance(exc, requests.exceptions.ConnectionError):
+        low = str(exc).lower()
+        if "name resolution" in low or "getaddrinfo" in low or "nodename" in low:
+            kind = "DNS"
+        elif "ssl" in low or "certificate" in low:
+            kind = "SSL"
+        else:
+            kind = "Connection"
+    elif isinstance(exc, requests.exceptions.HTTPError):
+        kind = "HTTP"
+    else:
+        kind = type(exc).__name__
+    return f"{kind}{' @ ' + host if host else ''}: {detail[:180]}"
 
 
 def get_json(url, params=None):
-    r = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    try:
+        r = _HTTP.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        try:
+            return r.json()
+        except ValueError as exc:
+            raise ValueError(f"پاسخ JSON نامعتبر از {urlparse(url).hostname}") from exc
+    except requests.exceptions.RequestException as exc:
+        raise RuntimeError(describe_request_error(exc, url)) from exc
+
+
+def record_fetch_diagnostic(exchange, success=False, error=None):
+    state = FETCH_DIAGNOSTICS.setdefault(exchange, {"ok": 0, "failed": 0, "errors": []})
+    if success:
+        state["ok"] += 1
+    else:
+        state["failed"] += 1
+        if error and len(state["errors"]) < 3:
+            state["errors"].append(str(error)[:180])
 
 
 def normalize_levels(levels):
@@ -202,6 +253,7 @@ def fetch_wallex():
 
 def fetch_bitpin():
     output = {}
+    FETCH_DIAGNOSTICS["بیت‌پین"] = {"ok": 0, "failed": 0, "errors": []}
     markets = get_json(
         "https://api.bitpin.org/api/v1/mkt/markets/",
         params={"page_size": 100}
@@ -250,15 +302,21 @@ def fetch_bitpin():
         for future in as_completed(futures):
             try:
                 symbol, base, quote, book = future.result()
+                before = len(output)
                 add_market(output, "بیت‌پین", symbol, book, base, quote)
-            except Exception:
-                pass
+                if len(output) > before:
+                    record_fetch_diagnostic("بیت‌پین", success=True)
+                else:
+                    record_fetch_diagnostic("بیت‌پین", error="فرمت دفتر سفارش نامعتبر یا بازار پشتیبانی‌نشده")
+            except Exception as exc:
+                record_fetch_diagnostic("بیت‌پین", error=exc)
 
     return output
 
 
 def fetch_tabdeal():
     output = {}
+    FETCH_DIAGNOSTICS["تبدیل"] = {"ok": 0, "failed": 0, "errors": []}
     info = get_json("https://api1.tabdeal.org/r/api/v1/exchangeInfo")
 
     if isinstance(info, dict):
@@ -303,9 +361,14 @@ def fetch_tabdeal():
         for future in as_completed(futures):
             try:
                 symbol, base, quote, book = future.result()
+                before = len(output)
                 add_market(output, "تبدیل", symbol, book, base, quote)
-            except Exception:
-                pass
+                if len(output) > before:
+                    record_fetch_diagnostic("تبدیل", success=True)
+                else:
+                    record_fetch_diagnostic("تبدیل", error="فرمت دفتر سفارش نامعتبر یا بازار پشتیبانی‌نشده")
+            except Exception as exc:
+                record_fetch_diagnostic("تبدیل", error=exc)
 
     return output
 
@@ -351,23 +414,31 @@ def fetch_all():
 
     def run_exchange(item):
         name, func = item
+        FETCH_DIAGNOSTICS.pop(name, None)
         try:
             result = func()
             samples = sorted({f"{asset}/{quote}" for _, asset, quote in result})[:8]
+            diag = FETCH_DIAGNOSTICS.get(name, {})
+            detail = ""
+            if diag.get("failed"):
+                detail = f" | دریافت موفق {diag.get('ok', 0)} / ناموفق {diag['failed']}"
+                if diag.get("errors"):
+                    detail += " | " + " ؛ ".join(diag["errors"][:2])
             status = {
                 "صرافی": name,
                 "بازار معتبر": len(result),
                 "نمونه نمادها": "، ".join(samples) if samples else "—",
-                "وضعیت": "موفق" if result else "بدون دفتر سفارش معتبر"
+                "وضعیت": ("موفق" if result else "بدون دفتر سفارش معتبر") + detail
             }
             return name, result, status
         except Exception as e:
-            return name, {}, {
+            status = {
                 "صرافی": name,
                 "بازار معتبر": 0,
                 "نمونه نمادها": "—",
-                "وضعیت": f"خطا ({type(e).__name__}): " + str(e)[:100]
+                "وضعیت": f"خطا: {str(e)[:220]}"
             }
+            return name, {}, status
 
     # Fetch exchanges concurrently so cross-exchange snapshots are closer
     # in time; each market still carries its own local receipt/source times.
