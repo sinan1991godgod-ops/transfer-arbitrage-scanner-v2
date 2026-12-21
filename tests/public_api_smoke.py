@@ -44,6 +44,27 @@ def main():
                 raise ValueError("empty or unexpected JSON root")
             if isinstance(payload, dict):
                 shape = "keys=" + ",".join(list(payload.keys())[:8])
+                # HTTP 200 alone does not prove that our adapter can parse a book.
+                # Report a small, non-sensitive schema summary for adapter follow-up.
+                if name == "Nobitex":
+                    container = payload.get("orders", payload.get("result", {}))
+                    if isinstance(container, dict):
+                        shape += f"; market_count={len(container)}"
+                elif name == "Wallex":
+                    container = payload.get("result", payload.get("data", {}))
+                    if isinstance(container, dict):
+                        shape += f"; market_count={len(container)}"
+                elif name == "Exir":
+                    shape += f"; market_count={len(payload)}"
+                elif name == "OMPFinex":
+                    data = payload.get("data", {})
+                    if isinstance(data, dict):
+                        shape += "; data_keys=" + ",".join(list(data.keys())[:12])
+                        btc = data.get("BTCIRR")
+                        if isinstance(btc, dict):
+                            shape += "; BTCIRR_book_keys=" + ",".join(list(btc.keys())[:8])
+                        else:
+                            shape += "; adapter_note=BTCIRR_key_not_found"
             else:
                 shape = f"list_items={len(payload)}"
             print(f"PASS {name}: HTTP {response.status_code}; {shape}")
