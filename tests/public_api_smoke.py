@@ -47,9 +47,16 @@ def main():
                 # HTTP 200 alone does not prove that our adapter can parse a book.
                 # Report a small, non-sensitive schema summary for adapter follow-up.
                 if name == "Nobitex":
-                    container = payload.get("orders", payload.get("result", {}))
+                    # v3/orderbook/all may expose market symbols directly at
+                    # the root, alongside metadata such as status.
+                    container = payload.get("orders", payload.get("result", payload))
                     if isinstance(container, dict):
-                        shape += f"; market_count={len(container)}"
+                        market_keys = [
+                            key for key, value in container.items()
+                            if isinstance(value, dict)
+                            and any(book_key in value for book_key in ("bids", "asks", "buy", "sell", "buy_orders", "sell_orders"))
+                        ]
+                        shape += f"; parseable_book_candidates={len(market_keys)}"
                 elif name == "Wallex":
                     container = payload.get("result", payload.get("data", {}))
                     if isinstance(container, dict):
