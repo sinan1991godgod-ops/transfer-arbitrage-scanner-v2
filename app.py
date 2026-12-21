@@ -291,9 +291,6 @@ def fetch_ramzinex():
             base = currency_codes.get(str(pair.get("base_currency_id")), "")
         if not quote_code:
             quote_code = currency_codes.get(str(pair.get("quote_currency_id")), "")
-        # Some API responses expose a human-readable pair slug instead of symbols.
-        if not base and isinstance(pair.get("url_name"), str):
-            base = pair["url_name"].split("-")[0].upper()
         quote_upper = quote_code.upper()
         quote = "USDT" if quote_upper == "USDT" else (
             "IRT" if quote_upper in ("IRR", "IRT", "TMN", "TOMAN", "RIAL") else ""
