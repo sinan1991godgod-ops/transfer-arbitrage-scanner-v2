@@ -77,17 +77,26 @@ def find_book(data, depth=0):
     return None
 
 
+def normalize_asset(asset):
+    """Normalize only unambiguous ticker aliases; never merge wrapped/pegged assets."""
+    value = str(asset or "").strip().upper()
+    aliases = {
+        "XBT": "BTC",
+    }
+    return aliases.get(value, value)
+
+
 def split_symbol(symbol, base=None, quote=None):
     if base and quote:
-        return str(base).upper(), str(quote).upper()
+        return normalize_asset(base), str(quote).strip().upper()
 
-    s = str(symbol).upper()
+    s = str(symbol or "").strip().upper()
     for sep in ("/", "-", "_"):
         s = s.replace(sep, "")
 
     for q in ("USDT", "IRT", "TMN", "RLS", "IRR"):
         if s.endswith(q) and len(s) > len(q):
-            return s[:-len(q)], q
+            return normalize_asset(s[:-len(q)]), q
 
     return None, None
 
@@ -108,6 +117,7 @@ def add_market(output, exchange, symbol, raw, base=None, quote=None,
         return
 
     base, quote = split_symbol(symbol, base, quote)
+    base = normalize_asset(base)
     quote = normalize_quote(quote)
 
     if not base or not quote:
@@ -300,16 +310,19 @@ def fetch_all():
         try:
             result = func()
             books.update(result)
+            samples = sorted({f"{asset}/{quote}" for _, asset, quote in result})[:8]
             statuses.append({
                 "صرافی": name,
                 "بازار معتبر": len(result),
+                "نمونه نمادها": "، ".join(samples) if samples else "—",
                 "وضعیت": "موفق" if result else "بدون دفتر سفارش معتبر"
             })
         except Exception as e:
             statuses.append({
                 "صرافی": name,
                 "بازار معتبر": 0,
-                "وضعیت": "خطا: " + str(e)[:100]
+                "نمونه نمادها": "—",
+                "وضعیت": f"خطا ({type(e).__name__}): " + str(e)[:100]
             })
 
     return books, statuses
@@ -537,6 +550,14 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         use_container_width=True,
         hide_index=True
     )
+    # Plain-text diagnostics remain visible/copyable even on clients where
+    # interactive dataframe cells are rendered as a canvas.
+    st.subheader("گزارش متنی پوشش هر صرافی")
+    for row in statuses:
+        st.write(
+            f"{row['صرافی']}: {row['بازار معتبر']} بازار | "
+            f"{row.get('نمونه نمادها', '—')} | {row['وضعیت']}"
+        )
 
     by_exchange, assets_by_quote, shared_by_quote = market_coverage(books)
     st.metric("کل دفترهای سفارش معتبر", len(books))
@@ -554,6 +575,14 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         "رمزارزهای مشترک بین حداقل دو صرافی (قابل مقایسه برای آربیتراژ):",
         f"تومانی: {len(shared_by_quote.get('IRT', set()))} | "
         f"تتری: {len(shared_by_quote.get('USDT', set()))}"
+    )
+    st.write(
+        "نمادهای مشترک تومانی:",
+        "، ".join(sorted(shared_by_quote.get("IRT", set()))) or "هیچ‌کدام"
+    )
+    st.write(
+        "نمادهای مشترک تتری:",
+        "، ".join(sorted(shared_by_quote.get("USDT", set()))) or "هیچ‌کدام"
     )
     st.caption("فقط بازارهایی شمرده می‌شوند که دفتر سفارش معتبر و قابل‌خواندن داشته باشند.")
 
