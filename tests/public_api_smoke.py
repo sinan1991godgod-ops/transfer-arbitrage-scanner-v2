@@ -15,6 +15,8 @@ CHECKS = [
     ("Ramzinex public currencies host", "https://publicapi.ramzinex.com/exchange/api/v1.0/exchange/currencies"),
     ("Ramzinex legacy pairs host", "https://ramzinex.com/exchange/api/v1.0/exchange/pairs"),
     ("Ramzinex legacy currencies host", "https://ramzinex.com/exchange/api/v1.0/exchange/currencies"),
+    ("Ramzinex API host pairs", "https://api.ramzinex.ir/exchange/api/v1.0/exchange/pairs"),
+    ("Ramzinex API host currencies", "https://api.ramzinex.ir/exchange/api/v1.0/exchange/currencies"),
     ("OMPFinex", "https://api.ompfinex.com/v1/orderbook"),
 ]
 
