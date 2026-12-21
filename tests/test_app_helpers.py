@@ -172,6 +172,30 @@ class MarketParsingTests(unittest.TestCase):
         self.assertIn(("بیت‌پین", "ETH", "IRT"), markets)
         self.assertEqual(calls.count("https://api.bitpin.org/api/v1/mkt/markets/?page=2"), 1)
 
+    def test_fetch_bitpin_ignores_malformed_pagination_page(self):
+        original_get_json = app.get_json
+
+        def fake_get_json(url, params=None):
+            if url.endswith("/markets/"):
+                return {
+                    "results": [{"symbol": "BTC_IRT"}],
+                    "next": "https://api.bitpin.org/api/v1/mkt/markets/?page=bad",
+                }
+            if "page=bad" in url:
+                return ["unexpected", "list"]
+            return {
+                "bids": [["100", "1"]],
+                "asks": [["101", "1"]],
+            }
+
+        app.get_json = fake_get_json
+        try:
+            markets = app.fetch_bitpin()
+        finally:
+            app.get_json = original_get_json
+
+        self.assertIn(("بیت‌پین", "BTC", "IRT"), markets)
+
     def test_fetch_tabdeal_accepts_direct_list_exchange_info(self):
         original_get_json = app.get_json
         calls = []
