@@ -48,16 +48,35 @@ def describe_request_error(exc, url=None):
     return f"{kind}{' @ ' + host if host else ''}: {detail[:180]}"
 
 
+BITPIN_API_HOSTS = ("api.bitpin.org", "api.bitpin.ir", "api.bitpin.market")
+
+
 def get_json(url, params=None):
-    try:
-        r = _HTTP.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
-        r.raise_for_status()
+    # Bitpin officially serves the same public REST API on three domains.
+    # Try the documented mirrors only after a connection-level failure.
+    parsed = urlparse(url)
+    hosts = [parsed.hostname]
+    if parsed.hostname in BITPIN_API_HOSTS:
+        hosts.extend(host for host in BITPIN_API_HOSTS if host != parsed.hostname)
+
+    errors = []
+    for host in hosts:
+        candidate_url = url
+        if host != parsed.hostname:
+            candidate_url = url.replace(parsed.netloc, host, 1)
         try:
-            return r.json()
-        except ValueError as exc:
-            raise ValueError(f"پاسخ JSON نامعتبر از {urlparse(url).hostname}") from exc
-    except requests.exceptions.RequestException as exc:
-        raise RuntimeError(describe_request_error(exc, url)) from exc
+            r = _HTTP.get(candidate_url, params=params, headers=HEADERS, timeout=TIMEOUT)
+            r.raise_for_status()
+            try:
+                return r.json()
+            except ValueError as exc:
+                errors.append(f"{host}: پاسخ JSON نامعتبر")
+                continue
+        except requests.exceptions.RequestException as exc:
+            errors.append(describe_request_error(exc, candidate_url))
+
+    detail = " | ".join(errors[:3]) or f"عدم دریافت پاسخ از {parsed.hostname}"
+    raise RuntimeError(detail)
 
 
 def record_fetch_diagnostic(exchange, success=False, error=None):
@@ -178,8 +197,16 @@ def normalize_asset(asset):
 
 
 def split_symbol(symbol, base=None, quote=None):
-    if base and quote:
-        return normalize_asset(base), str(quote).strip().upper()
+    # Exchange metadata may expose currency objects instead of plain strings.
+    def currency_code(value):
+        if isinstance(value, dict):
+            value = (value.get("code") or value.get("symbol") or
+                     value.get("currency") or value.get("name"))
+        return str(value).strip().upper() if value is not None else ""
+
+    base_code, quote_code = currency_code(base), currency_code(quote)
+    if base_code and quote_code:
+        return normalize_asset(base_code), quote_code
 
     s = str(symbol or "").strip().upper()
     for sep in ("/", "-", "_"):
@@ -230,7 +257,8 @@ def fetch_nobitex():
     data = get_json("https://apiv2.nobitex.ir/v3/orderbook/all")
 
     if isinstance(data, dict):
-        container = data.get("orders", data.get("result", data))
+        container = (data.get("orders") or data.get("result") or
+                     data.get("data") or data)
         if isinstance(container, dict):
             for symbol, book in container.items():
                 add_market(
@@ -244,7 +272,10 @@ def fetch_wallex():
     data = get_json("https://api.wallex.ir/v2/depth/all")
 
     if isinstance(data, dict):
-        container = data.get("result", data.get("data", data))
+        container = data.get("result") or data.get("data") or data
+        # Some API deployments wrap the symbol map one level deeper.
+        if isinstance(container, dict) and isinstance(container.get("orderbooks"), dict):
+            container = container["orderbooks"]
         if isinstance(container, dict):
             for symbol, book in container.items():
                 add_market(output, "والکس", symbol, book)
@@ -579,6 +610,14 @@ def snapshots_are_comparable(book_a, book_b):
     return deviation_pct <= MAX_CROSS_EXCHANGE_MID_DEVIATION_PCT
 
 
+# Exir's public orderbook denomination is not sufficiently verified against
+# OMPFinex's BTCIRR response in this adapter. Suppress this pair until both
+# exchange quote units are independently confirmed from live API metadata.
+UNVERIFIED_EXCHANGE_PAIRS = {
+    frozenset(("اکسیر", "او ام پی فینکس")),
+}
+
+
 def scan_quote(books, quote, capital, buy_fees, sell_fees):
     results = []
     if capital <= 0:
@@ -614,6 +653,8 @@ def scan_quote(books, quote, capital, buy_fees, sell_fees):
         venues = [name for name in EXCHANGES if (name, asset, quote) in books]
         for i, exchange_a in enumerate(venues):
             for exchange_b in venues[i + 1:]:
+                if frozenset((exchange_a, exchange_b)) in UNVERIFIED_EXCHANGE_PAIRS:
+                    continue
                 book_a = books[(exchange_a, asset, quote)]
                 book_b = books[(exchange_b, asset, quote)]
                 if not snapshots_are_comparable(book_a, book_b):
@@ -657,6 +698,7 @@ st.caption("اسکن بازار عمومی شش صرافی؛ بدون معامل
 st.warning(
     "سودهای این نسخه قبل از کسر کارمزد برداشت و انتقال هستند. "
     "تمام مسیرها نیاز به بررسی شبکه و کارمزد دارند. "
+    "مسیر اکسیر ↔ اوام‌پی تا تأیید مستقل واحد قیمت‌ها غیرفعال است. "
     "این خروجی تأیید سود خالص یا تضمین معامله نیست."
 )
 
