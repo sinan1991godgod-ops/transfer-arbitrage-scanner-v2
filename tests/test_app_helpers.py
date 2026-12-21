@@ -113,6 +113,61 @@ class MarketParsingTests(unittest.TestCase):
         self.assertEqual(shared["USDT"], {"SOL"})
 
 
+    def test_fetch_bitpin_follows_all_market_pages(self):
+        original_get_json = app.get_json
+        calls = []
+
+        def fake_get_json(url, params=None):
+            calls.append((url, params))
+            if url.endswith("/markets/"):
+                return {
+                    "results": [{"symbol": "BTC_IRT"}],
+                    "next": "https://api.bitpin.org/api/v1/mkt/markets/?page=2",
+                }
+            if "page=2" in url:
+                return {"results": [{"symbol": "ETH_IRT"}], "next": None}
+            return {
+                "bids": [["100", "1"]],
+                "asks": [["101", "1"]],
+            }
+
+        app.get_json = fake_get_json
+        try:
+            markets = app.fetch_bitpin()
+        finally:
+            app.get_json = original_get_json
+
+        self.assertIn(("بیت‌پین", "BTC", "IRT"), markets)
+        self.assertIn(("بیت‌پین", "ETH", "IRT"), markets)
+        self.assertTrue(any("page=2" in url for url, _ in calls))
+
+    def test_fetch_tabdeal_accepts_direct_list_exchange_info(self):
+        original_get_json = app.get_json
+        calls = []
+
+        def fake_get_json(url, params=None):
+            calls.append((url, params))
+            if "exchangeInfo" in url:
+                return [{
+                    "symbol": "BTCIRT",
+                    "baseAsset": "BTC",
+                    "quoteAsset": "IRT",
+                }]
+            return {
+                "bids": [["100", "1"]],
+                "asks": [["101", "1"]],
+            }
+
+        app.get_json = fake_get_json
+        try:
+            markets = app.fetch_tabdeal()
+        finally:
+            app.get_json = original_get_json
+
+        self.assertIn(("تبدیل", "BTC", "IRT"), markets)
+        self.assertTrue(any("depth" in url for url, _ in calls))
+
+
 class ArbitrageCalculationTests(unittest.TestCase):
     def test_buy_with_budget_handles_partial_depth(self):
         bought = app.buy_with_budget([(10, 5), (11, 10)], 80)
