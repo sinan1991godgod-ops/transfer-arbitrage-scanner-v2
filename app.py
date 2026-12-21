@@ -363,11 +363,22 @@ def fetch_all():
 
 
 def market_coverage(books):
-    by_exchange, assets_by_quote = {}, {}
+    by_exchange, assets_by_quote, exchange_count_by_asset = {}, {}, {}
     for exchange, asset, quote in books:
         by_exchange.setdefault(exchange, set()).add((asset, quote))
         assets_by_quote.setdefault(quote, set()).add(asset)
-    return by_exchange, assets_by_quote
+        exchange_count_by_asset.setdefault(quote, {}).setdefault(asset, set()).add(exchange)
+
+    # Count only assets with a valid order book on at least two exchanges;
+    # these are the assets the route scanner can actually compare.
+    shared_by_quote = {
+        quote: {
+            asset for asset, exchanges in asset_map.items()
+            if len(exchanges) >= 2
+        }
+        for quote, asset_map in exchange_count_by_asset.items()
+    }
+    return by_exchange, assets_by_quote, shared_by_quote
 
 
 def buy_with_budget(asks, budget):
@@ -574,7 +585,7 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         hide_index=True
     )
 
-    by_exchange, assets_by_quote = market_coverage(books)
+    by_exchange, assets_by_quote, shared_by_quote = market_coverage(books)
     st.metric("کل دفترهای سفارش معتبر", len(books))
     coverage_rows = [
         {"صرافی": name, "بازارهای معتبر": len(by_exchange.get(name, set()))}
@@ -585,6 +596,11 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         "تعداد رمزارزهای یکتای دارای دفتر سفارش:",
         f"تومانی: {len(assets_by_quote.get('IRT', set()))} | "
         f"تتری: {len(assets_by_quote.get('USDT', set()))}"
+    )
+    st.write(
+        "رمزارزهای مشترک بین حداقل دو صرافی (قابل مقایسه برای آربیتراژ):",
+        f"تومانی: {len(shared_by_quote.get('IRT', set()))} | "
+        f"تتری: {len(shared_by_quote.get('USDT', set()))}"
     )
     st.caption("فقط بازارهایی شمرده می‌شوند که دفتر سفارش معتبر و قابل‌خواندن داشته باشند.")
 
