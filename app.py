@@ -763,14 +763,22 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         use_container_width=True,
         hide_index=True
     )
-    # Plain-text diagnostics remain visible/copyable even on clients where
-    # interactive dataframe cells are rendered as a canvas.
-    st.subheader("گزارش متنی پوشش هر صرافی")
-    for row in statuses:
-        st.write(
-            f"{row['صرافی']}: {row['بازار معتبر']} بازار | "
-            f"{row.get('نمونه نمادها', '—')} | {row['وضعیت']}"
+    # st.code renders a copy button, unlike dataframe cells on some mobile clients.
+    st.subheader("گزارش قابل کپی وضعیت صرافی‌ها")
+    status_text = pd.DataFrame(statuses).to_string(index=False)
+    st.code(status_text, language=None)
+
+    # Keep a compact diagnostics text block beside the downloadable JSON.
+    diagnostic_lines = []
+    for name in EXCHANGES:
+        diag = FETCH_DIAGNOSTICS.get(name, {})
+        errs = " ؛ ".join(diag.get("errors", [])[:3]) or "—"
+        diagnostic_lines.append(
+            f"{name} | دریافت موفق: {diag.get('ok', 0)}"
+            f" | ناموفق: {diag.get('failed', 0)} | خطا: {errs}"
         )
+    st.subheader("جزئیات خطاها (قابل کپی)")
+    st.code("\\n".join(diagnostic_lines), language=None)
 
     # Downloadable runtime report lets support inspect the exact Streamlit
     # environment failures without asking users to transcribe error messages.
@@ -800,7 +808,10 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         {"صرافی": name, "بازارهای معتبر": len(by_exchange.get(name, set()))}
         for name in EXCHANGES
     ]
-    st.dataframe(pd.DataFrame(coverage_rows), use_container_width=True, hide_index=True)
+    coverage_df = pd.DataFrame(coverage_rows)
+    st.dataframe(coverage_df, use_container_width=True, hide_index=True)
+    st.subheader("جدول تعداد بازارها (قابل کپی)")
+    st.code(coverage_df.to_string(index=False), language=None)
     st.write(
         "تعداد رمزارزهای یکتای دارای دفتر سفارش:",
         f"تومانی: {len(assets_by_quote.get('IRT', set()))} | "
@@ -831,11 +842,10 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
     )
 
     if irt_results:
-        st.dataframe(
-            pd.DataFrame(irt_results),
-            use_container_width=True,
-            hide_index=True
-        )
+        irt_df = pd.DataFrame(irt_results)
+        st.dataframe(irt_df, use_container_width=True, hide_index=True)
+        st.subheader("متن قابل کپی فرصت‌های تومانی")
+        st.code(irt_df.to_string(index=False), language=None)
     else:
         st.info("فرصت تومانی با سود برآوردی صفر یا مثبت پیدا نشد.")
 
@@ -845,11 +855,10 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
     )
 
     if usdt_results:
-        st.dataframe(
-            pd.DataFrame(usdt_results),
-            use_container_width=True,
-            hide_index=True
-        )
+        usdt_df = pd.DataFrame(usdt_results)
+        st.dataframe(usdt_df, use_container_width=True, hide_index=True)
+        st.subheader("متن قابل کپی فرصت‌های تتری")
+        st.code(usdt_df.to_string(index=False), language=None)
     else:
         st.info("فرصت تتری با سود برآوردی صفر یا مثبت پیدا نشد.")
 
