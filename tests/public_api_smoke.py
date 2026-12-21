@@ -52,6 +52,33 @@ def find_book(node, depth=0):
     return False
 
 
+def find_book_payload(node, depth=0):
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    bid_key = next((k for k in ("bids", "bid", "buy", "buy_orders") if k in node), None)
+    ask_key = next((k for k in ("asks", "ask", "sell", "sell_orders") if k in node), None)
+    if bid_key and ask_key:
+        bids, asks = node[bid_key], node[ask_key]
+        def sample(value):
+            if isinstance(value, list) and value:
+                return repr(value[0])[:220]
+            if isinstance(value, dict) and value:
+                return repr(list(value.items())[:2])[:220]
+            return repr(value)[:220]
+        return {
+            "keys": list(node.keys())[:20],
+            "bid_key": bid_key, "ask_key": ask_key,
+            "bid_type": type(bids).__name__, "ask_type": type(asks).__name__,
+            "bid_sample": sample(bids), "ask_sample": sample(asks),
+        }
+    for key, value in node.items():
+        if isinstance(value, dict):
+            found = find_book_payload(value, depth + 1)
+            if found:
+                return found
+    return None
+
+
 def first_book(container):
     if isinstance(container, dict):
         for value in container.values():
@@ -66,6 +93,8 @@ def check_nobitex():
     count = sum(1 for v in books.values() if find_book(v)) if isinstance(books, dict) else 0
     if count < 1:
         raise ValueError("no parseable bid/ask order books in all-market response")
+    sample = next((find_book_payload(v) for v in books.values() if find_book_payload(v)), None) if isinstance(books, dict) else None
+    print("DEBUG_NOBITEX_BOOK_SHAPE=" + repr(sample))
     return f"parseable_books={count}"
 
 
@@ -74,6 +103,8 @@ def check_wallex():
     books = data.get("result", data.get("data", data)) if isinstance(data, dict) else {}
     if not first_book(books):
         raise ValueError("no parseable bid/ask order book in depth response")
+    sample = find_book_payload(books)
+    print("DEBUG_WALLEX_BOOK_SHAPE=" + repr(sample))
     return "at least one parseable order book"
 
 
@@ -92,6 +123,8 @@ def check_bitpin():
         try:
             book = get_json(f"https://api.bitpin.org/api/v1/mth/orderbook/{symbol}/")
             if find_book(book):
+                print("DEBUG_BITPIN_MARKET_FIELDS=" + repr({k: market.get(k) for k in ("symbol", "base", "quote", "base_currency", "quote_currency")}))
+                print("DEBUG_BITPIN_BOOK_SHAPE=" + repr(find_book_payload(book)))
                 return f"parseable order book for {symbol}"
             errors.append(f"{symbol}: bid/ask schema not recognized")
         except Exception as exc:
@@ -130,6 +163,8 @@ def check_tabdeal():
                 {param: symbol, "limit": 20}
             )
             if find_book(book):
+                print("DEBUG_TABDEAL_MARKET_FIELDS=" + repr({k: market.get(k) for k in ("symbol", "tabdealSymbol", "baseAsset", "quoteAsset")}))
+                print("DEBUG_TABDEAL_BOOK_SHAPE=" + repr(find_book_payload(book)))
                 return f"parseable order book for {symbol}"
             errors.append(f"{symbol}: bid/ask schema not recognized")
         except Exception as exc:
