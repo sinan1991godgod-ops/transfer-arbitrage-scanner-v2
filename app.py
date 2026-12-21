@@ -177,7 +177,9 @@ def fetch_bitpin():
         quote = m.get("quote_currency", m.get("quoteAsset"))
 
         if symbol:
-            jobs.append((symbol, base, quote))
+            base, quote = split_symbol(symbol, base, quote)
+            if base and normalize_quote(quote):
+                jobs.append((symbol, base, quote))
 
     def load(item):
         symbol, base, quote = item
@@ -217,7 +219,9 @@ def fetch_tabdeal():
         quote = item.get("quoteAsset")
 
         if symbol:
-            jobs.append((symbol, base, quote))
+            base, quote = split_symbol(symbol, base, quote)
+            if base and normalize_quote(quote):
+                jobs.append((symbol, base, quote))
 
     def load(item):
         symbol, base, quote = item
