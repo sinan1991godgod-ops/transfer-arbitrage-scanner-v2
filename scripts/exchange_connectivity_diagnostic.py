@@ -133,14 +133,15 @@ def sample_book_shape(book):
     if not isinstance(book, dict):
         return {"type": type(book).__name__}
     result = {"keys": list(book.keys())[:15]}
-    for side in ("bids", "asks"):
+    for side in ("bids", "asks", "bid", "ask"):
         levels = book.get(side)
         result[side + "_type"] = type(levels).__name__
         if isinstance(levels, list) and levels:
-            result[side + "_first_level"] = repr(levels[0])[:180]
+            result[side + "_first_level"] = repr(levels[0])[:300]
         elif isinstance(levels, dict) and levels:
-            first = next(iter(levels.items()))
-            result[side + "_first_level"] = repr(first)[:180]
+            result[side + "_first_level"] = repr(list(levels.items())[:2])[:300]
+        elif levels is not None:
+            result[side + "_value"] = repr(levels)[:300]
     return result
 
 
