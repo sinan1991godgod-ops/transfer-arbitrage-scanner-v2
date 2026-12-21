@@ -2,9 +2,9 @@ name: Python syntax check
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/expand-iran-exchanges-markets, fix/market-coverage-diagnostics]
   push:
-    branches: [main]
+    branches: [main, fix/market-coverage-diagnostics]
 
 jobs:
   compile:
