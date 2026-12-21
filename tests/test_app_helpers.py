@@ -99,7 +99,7 @@ class ArbitrageCalculationTests(unittest.TestCase):
         bought = app.buy_with_budget([(10, 5), (11, 10)], 80)
         self.assertIsNotNone(bought)
         quantity, spent = bought
-        self.assertAlmostEqual(quantity, 80 / 11)
+        self.assertAlmostEqual(quantity, 5 + 30 / 11)
         self.assertAlmostEqual(spent, 80)
         self.assertIsNone(app.buy_with_budget([(10, 2)], 30))
 
@@ -114,8 +114,8 @@ class ArbitrageCalculationTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertAlmostEqual(result["spent"], 100)
         self.assertAlmostEqual(result["asset"], 0.999)
-        self.assertAlmostEqual(result["net_sell"], 102.897)
-        self.assertAlmostEqual(result["profit"], 2.897)
+        self.assertAlmostEqual(result["net_sell"], 102.794103)
+        self.assertAlmostEqual(result["profit"], 2.794103)
 
     def test_scan_quote_uses_shared_books_and_sorts_positive_routes(self):
         books = {
