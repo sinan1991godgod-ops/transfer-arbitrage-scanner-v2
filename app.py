@@ -1,5 +1,6 @@
 
 import time
+import json
 from datetime import datetime, timezone
 import requests
 import pandas as pd
@@ -770,6 +771,28 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
             f"{row['صرافی']}: {row['بازار معتبر']} بازار | "
             f"{row.get('نمونه نمادها', '—')} | {row['وضعیت']}"
         )
+
+    # Downloadable runtime report lets support inspect the exact Streamlit
+    # environment failures without asking users to transcribe error messages.
+    diagnostic_report = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "runtime": {
+            "python": __import__("sys").version.split()[0],
+            "requests": requests.__version__,
+            "pandas": pd.__version__,
+        },
+        "exchange_statuses": statuses,
+        "fetch_diagnostics": FETCH_DIAGNOSTICS,
+        "valid_orderbooks_total": len(books),
+    }
+    st.download_button(
+        "دانلود گزارش فنی برای بررسی مشکل",
+        data=json.dumps(diagnostic_report, ensure_ascii=False, indent=2),
+        file_name="transfer-arbitrage-diagnostics.json",
+        mime="application/json",
+        use_container_width=True,
+        help="فقط وضعیت اتصال و تعداد بازارها؛ هیچ رمز یا اطلاعات حسابی در گزارش نیست.",
+    )
 
     by_exchange, assets_by_quote, shared_by_quote = market_coverage(books)
     st.metric("کل دفترهای سفارش معتبر", len(books))
