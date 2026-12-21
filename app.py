@@ -9,7 +9,7 @@ st.set_page_config(page_title="Transfer Arbitrage Scanner", layout="wide")
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 TIMEOUT = 15
-EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر"]
+EXCHANGES = ["نوبیتکس", "والکس", "بیت‌پین", "تبدیل", "اکسیر", "رمزینکس", "او ام پی فینکس", "بیت ۲۴"]
 
 
 def get_json(url, params=None):
@@ -154,11 +154,19 @@ def fetch_bitpin():
     if isinstance(markets, dict):
         markets = markets.get("results", markets.get("data", []))
 
+    if isinstance(markets, dict):
+        rows = list(markets.get("results", []))
+        next_url = markets.get("next")
+        while next_url:
+            page = get_json(next_url)
+            rows.extend(page.get("results", []))
+            next_url = page.get("next")
+        markets = rows
     if not isinstance(markets, list):
         return output
 
     jobs = []
-    for m in markets[:100]:
+    for m in markets:
         if not isinstance(m, dict):
             continue
 
@@ -198,7 +206,7 @@ def fetch_tabdeal():
         return output
 
     jobs = []
-    for item in symbols[:100]:
+    for item in symbols:
         if not isinstance(item, dict):
             continue
 
@@ -241,12 +249,105 @@ def fetch_exir():
     return output
 
 
+
+def fetch_ramzinex():
+    output = {}
+    payload = get_json("https://api.ramzinex.ir/exchange/api/v1.0/exchange/pairs")
+    pairs = payload.get("data", []) if isinstance(payload, dict) else []
+    jobs = []
+    for pair in pairs:
+        if not isinstance(pair, dict) or pair.get("is_delist"):
+            continue
+        base = str((pair.get("base_currency_symbol") or {}).get("en", "")).split()[0].upper()
+        qraw = str((pair.get("quote_currency_symbol") or {}).get("en", "")).upper()
+        quote = "IRT" if qraw in ("IRR", "RIAL", "IRT") else qraw
+        if base and quote in ("IRT", "USDT") and pair.get("pair_id"):
+            jobs.append((base, quote, pair["pair_id"]))
+    def load(item):
+        base, quote, pair_id = item
+        raw = get_json(f"https://publicapi.ramzinex.ir/exchange/api/v1.0/exchange/orderbooks/{pair_id}/buys_sells")
+        data = raw.get("data", {})
+        return base, quote, {"bids": data.get("buys", []), "asks": data.get("sells", [])}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for future in as_completed([pool.submit(load, x) for x in jobs]):
+            try:
+                base, quote, book = future.result()
+                add_market(output, "رمزینکس", base + quote, book, base, quote, rial_scale=True)
+            except Exception:
+                continue
+    return output
+
+
+def fetch_ompfinex():
+    output = {}
+    payload = get_json("https://api.ompfinex.com/v2/market")
+    markets = payload.get("data", []) if isinstance(payload, dict) else []
+    jobs = []
+    for market in markets:
+        if not isinstance(market, dict) or market.get("status") != "LISTED":
+            continue
+        base = str(market.get("baseCurrencyId", "")).upper()
+        qraw = str(market.get("quoteCurrencyId", "")).upper()
+        quote = "IRT" if qraw in ("IRR", "IRT", "RIAL") else qraw
+        if base and quote in ("IRT", "USDT") and market.get("id"):
+            jobs.append((base, quote, market["id"]))
+    def load(item):
+        base, quote, market_id = item
+        raw = get_json(f"https://api.ompfinex.com/v1/market/{market_id}/depth")
+        return base, quote, raw.get("data", raw)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for future in as_completed([pool.submit(load, x) for x in jobs]):
+            try:
+                base, quote, book = future.result()
+                add_market(output, "او ام پی فینکس", base + quote, book, base, quote, rial_scale=True)
+            except Exception:
+                continue
+    return output
+
+
+def fetch_bit24():
+    output = {}
+    url = "https://pro.bit24.cash/api/v3/markets"
+    first = get_json(url, params={"per_page": 100, "page": 1})
+    data = first.get("data", {}) if isinstance(first, dict) else {}
+    pages = [data.get("results", [])]
+    last_page = int(data.get("last_page", 1) or 1)
+    for page_no in range(2, last_page + 1):
+        page = get_json(url, params={"per_page": 100, "page": page_no})
+        pages.append((page.get("data", {}) or {}).get("results", []))
+    jobs = []
+    for rows in pages:
+        for market in rows:
+            if not isinstance(market, dict):
+                continue
+            base = str((market.get("base_coin") or {}).get("symbol", "")).upper()
+            quote = str((market.get("quote_coin") or {}).get("symbol", "")).upper()
+            if base and quote in ("IRT", "USDT"):
+                jobs.append((base, quote))
+    def load(item):
+        base, quote = item
+        raw = get_json(f"https://pro.bit24.cash/api/v3/markets/{base}-{quote}/order-books")
+        data = raw.get("data", raw)
+        return base, quote, {"bids": data.get("buy_orders", []), "asks": data.get("sell_orders", [])}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for future in as_completed([pool.submit(load, x) for x in jobs]):
+            try:
+                base, quote, book = future.result()
+                add_market(output, "بیت ۲۴", base + quote, book, base, quote)
+            except Exception:
+                continue
+    return output
+
+
 FETCHERS = {
     "نوبیتکس": fetch_nobitex,
     "والکس": fetch_wallex,
     "بیت‌پین": fetch_bitpin,
     "تبدیل": fetch_tabdeal,
     "اکسیر": fetch_exir,
+    "رمزینکس": fetch_ramzinex,
+    "او ام پی فینکس": fetch_ompfinex,
+    "بیت ۲۴": fetch_bit24,
 }
 
 
@@ -271,6 +372,14 @@ def fetch_all():
             })
 
     return books, statuses
+
+
+def market_coverage(books):
+    by_exchange, assets_by_quote = {}, {}
+    for exchange, asset, quote in books:
+        by_exchange.setdefault(exchange, set()).add((asset, quote))
+        assets_by_quote.setdefault(quote, set()).add(asset)
+    return by_exchange, assets_by_quote
 
 
 def buy_with_budget(asks, budget):
@@ -408,7 +517,7 @@ def scan_quote(books, quote, capital, buy_fees, sell_fees):
 # ---------------- رابط کاربری ----------------
 
 st.title("اسکنر آربیتراژ انتقالی")
-st.caption("فقط اسکن بازار عمومی؛ بدون معامله یا انتقال خودکار")
+st.caption("اسکن بازار عمومی هشت صرافی؛ بدون معامله یا انتقال خودکار")
 
 st.warning(
     "سودهای این نسخه قبل از کسر کارمزد برداشت و انتقال هستند. "
@@ -467,7 +576,7 @@ st.info(
 )
 
 if st.button("اسکن بازارها", type="primary", use_container_width=True):
-    with st.spinner("در حال دریافت اطلاعات عمومی پنج صرافی..."):
+    with st.spinner("در حال دریافت فهرست بازارها و دفتر سفارش صرافی‌ها..."):
         books, statuses = fetch_all()
 
     st.subheader("وضعیت دریافت اطلاعات صرافی‌ها")
@@ -477,7 +586,19 @@ if st.button("اسکن بازارها", type="primary", use_container_width=True
         hide_index=True
     )
 
-    st.write("تعداد دفترهای سفارش معتبر:", len(books))
+    by_exchange, assets_by_quote = market_coverage(books)
+    st.metric("کل دفترهای سفارش معتبر", len(books))
+    coverage_rows = [
+        {"صرافی": name, "بازارهای معتبر": len(by_exchange.get(name, set()))}
+        for name in EXCHANGES
+    ]
+    st.dataframe(pd.DataFrame(coverage_rows), use_container_width=True, hide_index=True)
+    st.write(
+        "تعداد رمزارزهای یکتای دارای دفتر سفارش:",
+        f"تومانی: {len(assets_by_quote.get('IRT', set()))} | "
+        f"تتری: {len(assets_by_quote.get('USDT', set()))}"
+    )
+    st.caption("فقط بازارهایی شمرده می‌شوند که دفتر سفارش معتبر و قابل‌خواندن داشته باشند.")
 
     if not books:
         st.error("هیچ دفتر سفارش معتبری دریافت نشد.")
