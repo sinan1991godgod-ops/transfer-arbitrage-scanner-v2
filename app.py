@@ -159,9 +159,15 @@ def fetch_bitpin():
         next_url = markets.get("next")
         if not rows and isinstance(markets.get("data"), list):
             rows = list(markets["data"])
-        while next_url:
+        seen_pages = set()
+        while next_url and next_url not in seen_pages:
+            seen_pages.add(next_url)
             page = get_json(next_url)
-            rows.extend(page.get("results", page.get("data", [])))
+            if not isinstance(page, dict):
+                break
+            page_rows = page.get("results", page.get("data", []))
+            if isinstance(page_rows, list):
+                rows.extend(page_rows)
             next_url = page.get("next")
         markets = rows
     if not isinstance(markets, list):
