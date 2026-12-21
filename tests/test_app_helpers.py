@@ -61,6 +61,8 @@ class MarketParsingTests(unittest.TestCase):
     def test_split_symbol_and_explicit_currency_fields(self):
         self.assertEqual(app.split_symbol("btc-usdt"), ("BTC", "USDT"))
         self.assertEqual(app.split_symbol("ETH_IRT"), ("ETH", "IRT"))
+        self.assertEqual(app.split_symbol(" XBT / USDT "), ("BTC", "USDT"))
+        self.assertEqual(app.split_symbol("ignored", " xbt ", " usdt "), ("BTC", "USDT"))
         self.assertEqual(app.split_symbol("ignored", "btc", "irr"), ("BTC", "IRR"))
         self.assertEqual(app.split_symbol("UNKNOWN"), (None, None))
 
