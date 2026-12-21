@@ -32,3 +32,25 @@ jobs:
         run: pip install requests==2.32.3
       - name: Check public exchange API availability
         run: python tests/public_api_smoke.py
+
+
+  exchange-connectivity-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install requests
+        run: pip install requests==2.32.3
+      - name: Test public exchange API connectivity
+        run: python scripts/exchange_connectivity_diagnostic.py
+      - name: Upload connectivity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exchange-connectivity-report
+          path: exchange-connectivity-report.json
+          if-no-files-found: warn
+          retention-days: 7
