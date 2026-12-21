@@ -168,6 +168,66 @@ class MarketParsingTests(unittest.TestCase):
         self.assertTrue(any("depth" in url for url, _ in calls))
 
 
+    def test_fetch_nobitex_reads_all_books_and_converts_rial_to_toman(self):
+        original_get_json = app.get_json
+        app.get_json = lambda url, params=None: {
+            "status": "ok",
+            "BTCIRT": {
+                "bids": [["5000000000", "0.1"]],
+                "asks": [["5010000000", "0.2"]],
+            },
+            "ETHUSDT": {
+                "bids": [["3000", "1"]],
+                "asks": [["3010", "1"]],
+            },
+        }
+        try:
+            markets = app.fetch_nobitex()
+        finally:
+            app.get_json = original_get_json
+
+        self.assertIn(("نوبیتکس", "BTC", "IRT"), markets)
+        self.assertEqual(markets[("نوبیتکس", "BTC", "IRT")]["bids"], [(500000000.0, 0.1)])
+        self.assertIn(("نوبیتکس", "ETH", "USDT"), markets)
+        self.assertEqual(markets[("نوبیتکس", "ETH", "USDT")]["asks"], [(3010.0, 1.0)])
+
+    def test_fetch_wallex_reads_nested_result_orderbook(self):
+        original_get_json = app.get_json
+        app.get_json = lambda url, params=None: {
+            "result": {
+                "BTC/USDT": {
+                    "bids": [["60000", "0.5"]],
+                    "asks": [["60100", "0.4"]],
+                }
+            }
+        }
+        try:
+            markets = app.fetch_wallex()
+        finally:
+            app.get_json = original_get_json
+
+        key = ("والکس", "BTC", "USDT")
+        self.assertIn(key, markets)
+        self.assertEqual(markets[key]["bids"], [(60000.0, 0.5)])
+
+    def test_fetch_exir_reads_direct_orderbook_map(self):
+        original_get_json = app.get_json
+        app.get_json = lambda url, params=None: {
+            "btc-irt": {
+                "bids": [["5100000000", "0.2"]],
+                "asks": [["5110000000", "0.3"]],
+            }
+        }
+        try:
+            markets = app.fetch_exir()
+        finally:
+            app.get_json = original_get_json
+
+        key = ("اکسیر", "BTC", "IRT")
+        self.assertIn(key, markets)
+        self.assertEqual(markets[key]["asks"], [(5110000000.0, 0.3)])
+
+
 class ArbitrageCalculationTests(unittest.TestCase):
     def test_buy_with_budget_handles_partial_depth(self):
         bought = app.buy_with_budget([(10, 5), (11, 10)], 80)
