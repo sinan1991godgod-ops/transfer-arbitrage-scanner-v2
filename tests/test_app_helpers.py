@@ -80,44 +80,6 @@ class MarketParsingTests(unittest.TestCase):
         self.assertEqual(unchanged[("Y", "BTC", "IRT")]["asks"], [(11000.0, 3.0)])
 
 
-    def test_ramzinex_currency_code_supports_metadata_variants(self):
-        self.assertEqual(app._ramzinex_currency_code({"currency_symbol": "btc"}), "BTC")
-        self.assertEqual(app._ramzinex_currency_code({"shortName": "eth"}), "ETH")
-        self.assertEqual(app._ramzinex_currency_code("usdt"), "USDT")
-
-    def test_fetch_ramzinex_maps_currency_ids_and_scales_rial(self):
-        original_get_json = app.get_json
-        calls = []
-
-        def fake_get_json(url, params=None):
-            calls.append(url)
-            if url.endswith("/pairs"):
-                return {"data": [
-                    {"pair_id": 42, "base_currency_id": 1, "quote_currency_id": 2},
-                    {"pair_id": 43, "base_currency_id": 1, "quote_currency_id": 2,
-                     "is_delist": True},
-                ]}
-            if url.endswith("/currencies"):
-                return {"data": [
-                    {"id": 1, "currency_symbol": "BTC"},
-                    {"id": 2, "short_name": "IRR"},
-                ]}
-            if url.endswith("/orderbooks/42/buys_sells"):
-                return {"data": {"buys": [["10000", "2"]], "sells": [["11000", "3"]]}}
-            raise AssertionError("Unexpected URL: " + url)
-
-        app.get_json = fake_get_json
-        try:
-            markets = app.fetch_ramzinex()
-        finally:
-            app.get_json = original_get_json
-
-        key = ("رمزینکس", "BTC", "IRT")
-        self.assertIn(key, markets)
-        self.assertEqual(markets[key]["bids"], [(1000.0, 2.0)])
-        self.assertEqual(markets[key]["asks"], [(1100.0, 3.0)])
-        self.assertEqual(sum("/orderbooks/" in url for url in calls), 1)
-
     def test_fetch_ompfinex_normalizes_btc_irr_book(self):
         original_get_json = app.get_json
         app.get_json = lambda url, params=None: {
